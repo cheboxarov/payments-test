@@ -1,0 +1,267 @@
+{
+  "info": {
+    "_postman_id": "bb2e4a13-42b7-4ae9-8b42-async-payments-service",
+    "name": "Async Payments Service",
+    "description": "E2E collection for the async payments service running through docker compose.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000"
+    },
+    {
+      "key": "api_key",
+      "value": "dev-secret"
+    },
+    {
+      "key": "webhook_observer_url",
+      "value": "http://127.0.0.1:18080"
+    },
+    {
+      "key": "internal_webhook_url",
+      "value": "http://webhook-mock:18080/webhooks/payments"
+    },
+    {
+      "key": "currency",
+      "value": "USD"
+    },
+    {
+      "key": "amount",
+      "value": "125.50"
+    },
+    {
+      "key": "conflict_amount",
+      "value": "130.50"
+    },
+    {
+      "key": "description",
+      "value": "order-initial"
+    },
+    {
+      "key": "idempotency_key",
+      "value": ""
+    },
+    {
+      "key": "payment_id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Reset Webhook Mock",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "pm.collectionVariables.unset(\"payment_id\");",
+              "pm.collectionVariables.unset(\"idempotency_key\");"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{webhook_observer_url}}/reset"
+      }
+    },
+    {
+      "name": "Create Payment",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const key = `postman-${Date.now()}`;",
+              "pm.collectionVariables.set(\"idempotency_key\", key);",
+              "pm.collectionVariables.set(\"description\", `order-${key}`);"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 202\", function () {",
+              "  pm.response.to.have.status(202);",
+              "});",
+              "const payload = pm.response.json();",
+              "pm.collectionVariables.set(\"payment_id\", payload.payment_id);",
+              "pm.test(\"payment starts as pending\", function () {",
+              "  pm.expect(payload.status).to.eql(\"pending\");",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-API-Key",
+            "value": "{{api_key}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{idempotency_key}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": \"{{amount}}\",\n  \"currency\": \"{{currency}}\",\n  \"description\": \"{{description}}\",\n  \"metadata\": {\n    \"source\": \"postman\",\n    \"scenario\": \"e2e\"\n  },\n  \"webhook_url\": \"{{internal_webhook_url}}\"\n}"
+        },
+        "url": "{{base_url}}/api/v1/payments"
+      }
+    },
+    {
+      "name": "Get Payment",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "const payload = pm.response.json();",
+              "pm.test(\"payment id matches created payment\", function () {",
+              "  pm.expect(payload.payment_id).to.eql(pm.collectionVariables.get(\"payment_id\"));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{api_key}}"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/payments/{{payment_id}}"
+      }
+    },
+    {
+      "name": "Replay Create With Same Idempotency Key",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 202\", function () {",
+              "  pm.response.to.have.status(202);",
+              "});",
+              "const payload = pm.response.json();",
+              "pm.test(\"same payment is returned\", function () {",
+              "  pm.expect(payload.payment_id).to.eql(pm.collectionVariables.get(\"payment_id\"));",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-API-Key",
+            "value": "{{api_key}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{idempotency_key}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": \"{{amount}}\",\n  \"currency\": \"{{currency}}\",\n  \"description\": \"{{description}}\",\n  \"metadata\": {\n    \"source\": \"postman\",\n    \"scenario\": \"e2e\"\n  },\n  \"webhook_url\": \"{{internal_webhook_url}}\"\n}"
+        },
+        "url": "{{base_url}}/api/v1/payments"
+      }
+    },
+    {
+      "name": "Create With Same Key But Different Payload",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 409\", function () {",
+              "  pm.response.to.have.status(409);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "key": "X-API-Key",
+            "value": "{{api_key}}"
+          },
+          {
+            "key": "Idempotency-Key",
+            "value": "{{idempotency_key}}"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"amount\": \"{{conflict_amount}}\",\n  \"currency\": \"{{currency}}\",\n  \"description\": \"{{description}}-conflict\",\n  \"metadata\": {\n    \"source\": \"postman\",\n    \"scenario\": \"conflict\"\n  },\n  \"webhook_url\": \"{{internal_webhook_url}}\"\n}"
+        },
+        "url": "{{base_url}}/api/v1/payments"
+      }
+    },
+    {
+      "name": "Get Received Webhooks",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"status is 200\", function () {",
+              "  pm.response.to.have.status(200);",
+              "});",
+              "const items = pm.response.json();",
+              "pm.test(\"webhook for current payment exists\", function () {",
+              "  pm.expect(",
+              "    items.some((item) => item.payment_id === pm.collectionVariables.get(\"payment_id\")),",
+              "    \"Webhook not observed yet. Repeat this request in 1-2 seconds after the payment reaches a final status.\"",
+              "  ).to.eql(true);",
+              "});"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{webhook_observer_url}}/received"
+      }
+    }
+  ]
+}

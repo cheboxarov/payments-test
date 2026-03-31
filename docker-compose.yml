@@ -1,0 +1,74 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: payments
+      POSTGRES_PASSWORD: payments
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payments -d payments"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      APP_DATABASE_URL: postgresql+asyncpg://payments:payments@postgres:5432/payments
+      APP_RABBIT_URL: amqp://guest:guest@rabbitmq:5672/
+    command: ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+
+  relay:
+    build: .
+    env_file: .env
+    environment:
+      APP_DATABASE_URL: postgresql+asyncpg://payments:payments@postgres:5432/payments
+      APP_RABBIT_URL: amqp://guest:guest@rabbitmq:5672/
+    command: ["python", "-m", "app.relay_main"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  consumer:
+    build: .
+    env_file: .env
+    environment:
+      APP_DATABASE_URL: postgresql+asyncpg://payments:payments@postgres:5432/payments
+      APP_RABBIT_URL: amqp://guest:guest@rabbitmq:5672/
+    command: ["python", "-m", "app.consumer_main"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  webhook-mock:
+    build: .
+    command: ["uvicorn", "tools.mock_webhook_server:app", "--host", "0.0.0.0", "--port", "18080"]
+    ports:
+      - "18080:18080"
+    profiles:
+      - smoke

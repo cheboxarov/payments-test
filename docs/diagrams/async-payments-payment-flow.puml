@@ -1,0 +1,74 @@
+@startuml
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam sequence {
+  ArrowColor #4B5D73
+  LifeLineBorderColor #8FA6C1
+  LifeLineBackgroundColor #F7FAFD
+  ParticipantBorderColor #7F96AF
+  ParticipantBackgroundColor #F7FAFD
+  GroupBorderColor #A7B7C9
+  GroupBackgroundColor #FBFCFE
+}
+skinparam NoteBackgroundColor #FFF8E6
+skinparam NoteBorderColor #D9A441
+
+actor Client
+participant "API\n(FastAPI)" as API
+database "PostgreSQL" as DB
+participant "Relay worker" as Relay
+queue "RabbitMQ\nexchange + queues" as MQ
+participant "Consumer worker" as Consumer
+participant "Webhook receiver" as Webhook
+
+Client -> API : POST /api/v1/payments\nIdempotency-Key + X-API-Key
+activate API
+API -> DB : insert payment row
+API -> DB : insert outbox row\nsame transaction
+note right of API
+payment + outbox are written\nin one DB transaction
+end note
+API --> Client : 202 Accepted + payment_id
+deactivate API
+
+Relay -> DB : poll pending outbox rows
+DB --> Relay : payment.created event
+Relay -> MQ : publish routing key payments.new
+
+MQ -> Consumer : deliver payments.new
+activate Consumer
+Consumer -> DB : load payment
+Consumer -> DB : update status\nsucceeded or failed
+Consumer -> Webhook : POST payment result webhook
+
+alt webhook delivered
+  Webhook --> Consumer : 2xx response
+  Consumer -> DB : mark webhook delivered
+else webhook failed
+  Webhook --> Consumer : timeout / non-2xx
+  Consumer -> DB : persist webhook failure
+
+  loop attempts 1..3
+    Consumer -> MQ : publish retry queue message
+    note right of MQ
+    retry.1 = TTL 1s
+    retry.2 = TTL 2s
+    retry.3 = TTL 4s
+    each queue dead-letters back\nto payments.new
+    end note
+    MQ -> Consumer : redeliver payments.new
+    Consumer -> Webhook : retry webhook
+  end
+
+  Consumer -> MQ : publish payments.new.dlq
+end
+
+deactivate Consumer
+
+Client -> API : GET /api/v1/payments/{payment_id}
+API -> DB : read current payment state
+DB --> API : payment status + webhook state
+API --> Client : payment view
+
+@enduml

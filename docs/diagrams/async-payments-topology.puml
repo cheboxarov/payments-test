@@ -1,0 +1,79 @@
+@startuml
+left to right direction
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam packageStyle rectangle
+skinparam rectangle {
+  RoundCorner 18
+}
+skinparam ArrowColor #4B5D73
+skinparam ArrowThickness 1.5
+skinparam package {
+  BorderColor #8FA6C1
+  BackgroundColor #F5F8FC
+}
+skinparam database {
+  BackgroundColor #F1ECFF
+  BorderColor #7B61D1
+}
+skinparam queue {
+  BackgroundColor #FFF1F3
+  BorderColor #D76A85
+}
+
+actor "API client" as api_client
+rectangle "Webhook receiver" as webhook_receiver
+
+package "Async Payments Service" as service {
+  package "Runtime components" as runtime {
+    rectangle "API container\n(FastAPI)" as api
+    rectangle "Relay worker" as relay
+    rectangle "Consumer worker" as consumer
+  }
+
+  database "PostgreSQL" as postgres {
+    rectangle "payments table" as payments_table
+    rectangle "outbox table" as outbox_table
+  }
+
+  queue "RabbitMQ" as rabbitmq {
+    rectangle "exchange: payments" as payments_exchange
+    rectangle "queue: payments.new" as payments_new
+    rectangle "queue: payments.new.retry.1" as retry_1
+    rectangle "queue: payments.new.retry.2" as retry_2
+    rectangle "queue: payments.new.retry.3" as retry_3
+    rectangle "queue: payments.new.dlq" as dlq
+  }
+}
+
+api_client --> api : POST /api/v1/payments\nGET /api/v1/payments/{payment_id}
+
+api --> payments_table : insert payment\nread payment state
+api --> outbox_table : insert payment.created\nsame transaction
+
+relay --> outbox_table : poll pending outbox
+relay --> payments_exchange : publish payments.new
+
+payments_exchange --> payments_new : route payments.new
+payments_new --> consumer : deliver message
+
+consumer --> payments_table : update payment status\nwebhook fields
+consumer --> webhook_receiver : POST webhook
+consumer --> payments_exchange : publish retry or DLQ\non webhook failure
+
+payments_exchange --> retry_1 : route retry.1
+payments_exchange --> retry_2 : route retry.2
+payments_exchange --> retry_3 : route retry.3
+payments_exchange --> dlq : route DLQ
+
+retry_1 --> payments_exchange : TTL 1s -> DLX to payments.new
+retry_2 --> payments_exchange : TTL 2s -> DLX to payments.new
+retry_3 --> payments_exchange : TTL 4s -> DLX to payments.new
+
+note bottom of service
+Core runtime only.
+Smoke-only webhook-mock is intentionally excluded.
+end note
+
+@enduml
